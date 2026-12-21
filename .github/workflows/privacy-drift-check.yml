@@ -2,6 +2,8 @@ name: privacy-drift-check
 # index.html and privacy.html are twin copies of the same policy.
 # Fail if they drift in the repo, or if the deployed GitHub Pages
 # URLs stop serving what the repo contains (silent deploy failure).
+# On failure, open (or reuse) an issue so a red scheduled run lands
+# somewhere visible instead of an unfiltered inbox.
 on:
   push:
   schedule:
@@ -9,6 +11,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  issues: write
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -31,3 +34,17 @@ jobs:
             echo "$url $live"
             test "$live" = "$repo"
           done
+      - name: Open an issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="privacy-drift-check failed"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "in:title $title" --json number --jq '.[0].number // empty')
+          body="Run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed. Either index.html and privacy.html drifted in the repo, or a live Pages URL stopped serving the repo copy. Close this issue once a run passes again."
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
