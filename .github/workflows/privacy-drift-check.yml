@@ -1,0 +1,33 @@
+name: privacy-drift-check
+# index.html and privacy.html are twin copies of the same policy.
+# Fail if they drift in the repo, or if the deployed GitHub Pages
+# URLs stop serving what the repo contains (silent deploy failure).
+on:
+  push:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Repo twins must match
+        run: |
+          a=$(sha256sum index.html | cut -d' ' -f1)
+          b=$(sha256sum privacy.html | cut -d' ' -f1)
+          echo "index.html   $a"
+          echo "privacy.html $b"
+          test "$a" = "$b"
+      - name: Live URLs must serve the repo copy
+        run: |
+          repo=$(sha256sum index.html | cut -d' ' -f1)
+          for url in \
+            "https://alapha888.github.io/session-snap-privacy/" \
+            "https://alapha888.github.io/session-snap-privacy/privacy.html"; do
+            live=$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1)
+            echo "$url $live"
+            test "$live" = "$repo"
+          done
