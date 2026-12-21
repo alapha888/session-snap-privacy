@@ -3,7 +3,9 @@ name: privacy-drift-check
 # Fail if they drift in the repo, or if the deployed GitHub Pages
 # URLs stop serving what the repo contains (silent deploy failure).
 # On failure, open (or reuse) an issue so a red scheduled run lands
-# somewhere visible instead of an unfiltered inbox.
+# somewhere visible instead of an unfiltered inbox. On recovery,
+# comment on and close that issue so a stale alarm does not become
+# noise the next real failure hides behind.
 on:
   push:
   schedule:
@@ -27,9 +29,10 @@ jobs:
       - name: Live URLs must serve the repo copy
         run: |
           repo=$(sha256sum index.html | cut -d' ' -f1)
+          name="${GITHUB_REPOSITORY#*/}"
           for url in \
-            "https://alapha888.github.io/session-snap-privacy/" \
-            "https://alapha888.github.io/session-snap-privacy/privacy.html"; do
+            "https://alapha888.github.io/${name}/" \
+            "https://alapha888.github.io/${name}/privacy.html"; do
             live=$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1)
             echo "$url $live"
             test "$live" = "$repo"
@@ -42,9 +45,24 @@ jobs:
           title="privacy-drift-check failed"
           existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
             --search "in:title $title" --json number --jq '.[0].number // empty')
-          body="Run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed. Either index.html and privacy.html drifted in the repo, or a live Pages URL stopped serving the repo copy. Close this issue once a run passes again."
+          body="Run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed. Either index.html and privacy.html drifted in the repo, or a live Pages URL stopped serving the repo copy. A later passing run will comment on and close this issue automatically."
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+      - name: Close the alarm issue on recovery
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="privacy-drift-check failed"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "in:title $title" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" \
+              --body "Recovered: run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID passed (repo twins and both live URLs match). Closing automatically."
+            gh issue close "$existing" --repo "$GITHUB_REPOSITORY"
+          else
+            echo "No open alarm issue; nothing to close."
           fi
